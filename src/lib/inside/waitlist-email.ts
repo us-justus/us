@@ -22,7 +22,7 @@ export type WaitlistSendResult =
   | { kind: "success"; providerMessageId: string }
   | { kind: "config_error"; detail: string }
   | { kind: "permanent_failure"; detail: string }
-  | { kind: "temporary_failure"; detail: string };
+  | { kind: "temporary_failure"; detail: string; ambiguous?: boolean };
 
 function sanitizedDetail(
   status: number,
@@ -114,9 +114,9 @@ export async function sendWaitlistEmail(args: {
     const msg =
       e instanceof Error ? e.message.slice(0, 120) : "network error";
     if (name === "AbortError" || name === "TimeoutError") {
-      return { kind: "temporary_failure", detail: "brevo request timed out" };
+      return { kind: "temporary_failure", detail: "brevo request timed out", ambiguous: true };
     }
-    return { kind: "temporary_failure", detail: msg };
+    return { kind: "temporary_failure", detail: msg, ambiguous: true };
   } finally {
     clearTimeout(timeout);
   }
@@ -154,5 +154,8 @@ export async function sendWaitlistEmail(args: {
   if (res.status >= 400 && res.status < 500) {
     return { kind: "permanent_failure", detail };
   }
-  return { kind: "temporary_failure", detail };
+  // A provider 5xx can happen after the message was accepted. Preserve the
+  // SENDING claim as unconfirmed so only explicit admin reconciliation can
+  // decide whether a later send is safe.
+  return { kind: "temporary_failure", detail, ambiguous: res.status >= 500 };
 }

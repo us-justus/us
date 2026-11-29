@@ -36,10 +36,27 @@ describe("inside hardening — route wiring", () => {
     );
   });
 
+  it("does not clear the admin cookie when revocation fails", () => {
+    const body = logout.slice(logout.indexOf("export async function POST"));
+    assert.ok(body.includes('service.rpc("revoke_inside_session"'));
+    assert.ok(body.includes('status: 503'));
+    assert.ok(body.includes('Could not end the admin session.'));
+    assert.ok(body.includes("recordInsideAuditEventForVerifiedActor"));
+    assert.ok(body.includes('"ADMIN_LOGOUT"'));
+    const failureAt = body.indexOf("Could not end the admin session.");
+    const failureReturn = body.indexOf("return NextResponse.json", failureAt);
+    const failureRegion = body.slice(failureAt, failureReturn);
+    assert.ok(failureAt >= 0, "revocation failure path must exist");
+    assert.ok(
+      !failureRegion.includes("clearInsideCookieHeader()"),
+      "revocation failure must not clear the cookie",
+    );
+  });
+
   it("login rate-limits before credential verification", () => {
     const body = login.slice(login.indexOf("export async function POST"));
     assert.ok(
-      body.indexOf("check_login_rate_limit") < body.indexOf("signInWithPassword"),
+      body.indexOf("check_login_rate_limit") < body.indexOf("authenticateInsideAdmin"),
       "throttle must bound credential-guessing cost",
     );
   });
@@ -74,9 +91,13 @@ describe("inside hardening — failure indistinguishability", () => {
       assert.ok(["401", "429", "503"].includes(s), `unexpected status ${s}`);
     }
     const lines = login.split("\n");
-    for (const l of lines.filter((l) => l.includes("status: 503"))) {
+    const statusLines = lines
+      .map((l, i) => ({ l, i }))
+      .filter(({ l }) => l.includes("status: 503"));
+    for (const { l, i } of statusLines) {
+      const block = lines.slice(Math.max(0, i - 3), i + 2).join("\n");
       assert.ok(
-        l.includes("unavailable right now"),
+        block.includes("unavailable right now"),
         `503 must stay the DB-availability signal: ${l.trim()}`,
       );
     }

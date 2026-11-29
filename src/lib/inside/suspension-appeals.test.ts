@@ -152,16 +152,30 @@ describe("suspension amendment — suspend requires a reason, restore clears", (
   });
 
   it("audit still records suspend/restore with the reason, history untouched", () => {
+    // The contributor moved audit into the SECURITY DEFINER
+    // admin_set_student_active_audited() RPC so report state, moderation,
+    // and audit commit together. The route performs no audit write.
     const body = code(src(MODERATE_ROUTE));
-    assert.ok(body.includes('"STUDENT_SUSPENDED"') && body.includes('"STUDENT_RESTORED"'));
-    assert.ok(body.includes("reason: cleanReason"), "suspend audit must carry the reason");
+    assert.ok(!body.includes("recordInsideAuditEvent"), "the atomic RPC owns the audit write");
+    assert.ok(!body.includes("await recordInsideAuditEvent"), "the atomic RPC owns the audit write");
+    const mig = code(src("supabase/migrations/20261129000004_report_moderation_idempotent.sql"));
+    assert.ok(mig.includes("'STUDENT_SUSPENDED'"), "suspend audit action must be recorded in SQL");
+    assert.ok(mig.includes("'STUDENT_RESTORED'"), "restore audit action must be recorded in SQL");
+    assert.ok(mig.includes("reason"), "suspend audit must carry the reason");
     assert.ok(!body.includes(".delete("), "audit history is never deleted");
   });
 
-  it("fail-closed compensation re-supplies a reason when re-suspending", () => {
-    const body = code(src(MODERATE_ROUTE));
-    assert.ok(body.includes("restoring previous state"), "must compensate");
-    assert.ok(body.includes("priorReason"), "restore compensation must remember the pre-restore reason");
+  it("atomic suspend/restore audit is inside one transaction with the state change", () => {
+    const mig = code(src("supabase/migrations/20261128000001_atomic_report_moderation.sql"));
+    const fnStart = mig.indexOf("function public.admin_set_student_active_audited(");
+    assert.ok(fnStart >= 0, "the atomic moderation writer must exist");
+    const block = mig.slice(fnStart, fnStart + 9000);
+    assert.ok(block.includes("insert into public.inside_audit_events"), "audit must be written in the same transaction");
+    assert.ok(block.includes("'changed', true"), "audit must run only after the state change");
+    assert.ok(
+      (block.match(/insert into public\.inside_audit_events/g) ?? []).length === 1,
+      "the standalone writer audits once per changed state",
+    );
   });
 
   it("admin UI confirms with a reason form (no one-click suspend)", () => {
@@ -174,10 +188,11 @@ describe("suspension amendment — suspend requires a reason, restore clears", (
 
   it("report-queue suspends also require a reason", () => {
     const body = code(src(CLIENT));
-    const i = body.indexOf("function suspendReported(");
+    const i = body.indexOf("async function suspendReported(");
     assert.ok(i >= 0);
     const block = body.slice(i, i + 2000);
-    assert.ok(block.includes("window.prompt"), "queue suspend must ask for a reason");
+    assert.ok(block.includes("reason"), "queue suspend must send the reason");
+    assert.ok(body.includes("report-suspend-reason-"), "queue suspend must ask for a reason");
     assert.ok(!block.includes("report ${report.id}"), "report id is not a suspension reason");
   });
 
@@ -322,9 +337,10 @@ describe("suspension amendment — privacy (reason stays out of public surfaces)
   });
 
   it("audit carries the reason, never email content", () => {
-    const body = code(src(MODERATE_ROUTE));
-    const i = body.indexOf("await recordInsideAuditEvent");
-    const block = body.slice(i, i + 400);
+    const mig = code(src("supabase/migrations/20261129000004_report_moderation_idempotent.sql"));
+    const i = mig.indexOf("insert into public.inside_audit_events");
+    assert.ok(i >= 0, "audit insert must exist in the atomic writer");
+    const block = mig.slice(i, i + 1200);
     assert.ok(block.includes("reason"), "suspend audit must carry the reason");
     assert.ok(!/admin_reply|message|email/i.test(block), "no email content in audit metadata");
   });

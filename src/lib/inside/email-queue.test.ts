@@ -126,17 +126,20 @@ describe("waitlist email queue audience and snapshot", () => {
 });
 
 describe("waitlist email queue admin API", () => {
-  it("returns the database audience and rejects inconsistent count/snapshot shapes", () => {
+  it("returns bounded queue counts without exposing the database audience", () => {
     assert.ok(existsSync(new URL(API, ROOT)));
     const api = code(src(API)).replace(/\s+/g, " ");
     assert.equal((api.match(/requireInsideAdmin\(\)/g) ?? []).length, 2);
     assert.ok(api.includes("verifySameOrigin(req)"));
     assert.ok(api.includes('rpc( "admin_waitlist_email_queue_summary"'));
     assert.ok(api.includes('rpc( "admin_prepare_waitlist_email_queue"'));
-    assert.ok(api.includes("isAudienceStudents(summary.students, summary.waitingStudentCount)"));
-    assert.ok(api.includes("isRecipientSnapshot(result.recipients, result.uniqueRecipientCount)"));
     assert.ok(api.includes("result.addedCount + result.alreadyPreparedCount !== result.uniqueRecipientCount"));
-    assert.ok(api.includes("new Set(value).size === count"));
+    assert.ok(api.includes("waitingStudentCount: summary.waitingStudentCount"));
+    assert.ok(api.includes("lastPreparedAt: summary.lastPreparedAt"));
+    assert.ok(!api.includes("NextResponse.json(summary)"), "never serialize the raw RPC object");
+    assert.ok(!api.includes("summary.students"));
+    assert.ok(!api.includes("summary.recipients"));
+    assert.ok(!api.includes("result.recipients"));
     assert.ok(api.includes("status: 403"));
     assert.ok(!/verification_records|email_verification_queue|BREVO|sendFeedbackReplyEmail/i.test(api));
     assert.ok(!api.includes("admin_list_students"));
@@ -146,13 +149,13 @@ describe("waitlist email queue admin API", () => {
     const api = code(src(API));
     assert.ok(api.includes("requireInsideAdmin()"));
     assert.ok(api.includes("verifySameOrigin(req)"));
-    assert.ok(api.includes("summary.students"));
+    assert.ok(api.includes("uniqueRecipientCount"));
     assert.ok(!api.includes("user_id"));
   });
 });
 
 describe("waitlist email queue UI", () => {
-  it("uses the email-audience API for both students and count; no general directory query", () => {
+  it("uses aggregate queue data only; no student directory or private fields", () => {
     const client = code(src(CLIENT));
     const section = client.slice(
       client.indexOf("function EmailQueuePanel()"),
@@ -160,13 +163,18 @@ describe("waitlist email queue UI", () => {
     );
     assert.ok(section.includes('fetch("/api/inside/email-queue"'));
     assert.ok(section.includes("summary.waitingStudentCount"));
-    assert.ok(section.includes("summary?.students"));
+    assert.ok(section.includes("summary?.uniqueRecipientCount"));
+    assert.ok(!section.includes("summary?.students"));
+    assert.ok(!section.includes("view students"));
     assert.ok(!section.includes("fetchStudentsPage"));
     assert.ok(!section.includes("/api/inside/students"));
     assert.ok(!section.includes("slice(0, 50)"));
+    for (const field of ["student.username", "student.usn", "student.email", "student.nickname"]) {
+      assert.ok(!section.includes(field), `aggregate UI must not read ${field}`);
+    }
   });
 
-  it("renders the exact server-prepared recipient snapshot and explicit counts", () => {
+  it("renders bounded preparation counts without a recipient snapshot", () => {
     const client = code(src(CLIENT));
     const section = client.slice(
       client.indexOf("function EmailQueuePanel()"),
@@ -181,7 +189,7 @@ describe("waitlist email queue UI", () => {
     ]) {
       assert.ok(section.includes(`preparation.${field}`), `UI consumes server ${field}`);
     }
-    assert.ok(section.includes("preparation.recipients.map((email)"));
+    assert.ok(!section.includes("preparation.recipients.map((email)"));
     assert.ok(!section.includes("student.email?.trim()"));
     assert.ok(!section.includes("new Set("), "the browser must not deduplicate recipients");
     assert.ok(section.includes("No emails were sent."));

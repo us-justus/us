@@ -97,7 +97,7 @@ describe("post-send state logic — persisted summary is the source of truth", (
     );
     assert.equal(getQueueRemaining({ pending: 2, sending: 1 }), 3);
     // Pending plus failed mix still offers the send path (the send route
-    // itself narrows to PENDING + retryable FAILED + stale SENDING, so
+    // itself narrows to PENDING + retryable FAILED; SENDING rows require explicit reconciliation, so
     // SENT rows are never candidates).
     assert.equal(
       getQueueSendState({ pending: 1, sent: 1, failed: 1 }),
@@ -253,10 +253,8 @@ describe("post-send UI — partial failure and skipped rows", () => {
       section.includes('fetch("/api/inside/email-queue", { method: "POST" })'),
       "prepare still posts to the preparation endpoint",
     );
-    assert.ok(
-      section.includes("preparation.recipients.map((email)"),
-      "server snapshot still rendered",
-    );
+    assert.ok(section.includes("preparation.uniqueRecipientCount"), "bounded preparation count still rendered");
+    assert.ok(!section.includes("preparation.recipients.map((email)"), "recipient addresses stay server-side");
     assert.ok(section.includes("preview"), "preview preserved");
   });
 
