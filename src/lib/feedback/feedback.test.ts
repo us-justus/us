@@ -552,8 +552,9 @@ describe("feedback — reply flow (recipient, order, failure behavior)", () => {
 
   it("covers persistPending recovery and role denials in SQL tests", () => {
     const sql = src("supabase/tests/issue14_feedback_reply_claims.sql");
-    assert.ok(sql.includes("select plan(43)"));
+    assert.ok(sql.includes("select plan(48)"));
     assert.ok(sql.includes("persistPending attempt remains SENDING"));
+    assert.ok(sql.includes("recovery waits for the active delivery lease to expire"));
     assert.ok(sql.includes("sent recovery resolves a persistPending attempt"));
     assert.ok(sql.includes("anon cannot execute recovery RPC"));
     assert.ok(sql.includes("authenticated cannot execute recovery RPC"));

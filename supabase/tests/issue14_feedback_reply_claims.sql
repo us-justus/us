@@ -4,7 +4,7 @@
 create extension if not exists pgtap;
 
 begin;
-select plan(43);
+select plan(48);
 
 -- Isolated users and feedback rows. The enclosing transaction rolls all of
 -- this back, including admin membership changes.
@@ -106,6 +106,14 @@ select ok(
   (select state from public.feedback_reply_attempts where feedback_id = '99999999-9999-9999-9999-999999999999') = 'SENDING',
   'persistPending attempt remains SENDING after a finalize failure'
 );
+select is(
+  (select public.admin_recover_feedback_reply('99999999-9999-9999-9999-999999999999', 'sent', '11111111-1111-1111-1111-111111111111')->>'reason'),
+  'in_progress',
+  'recovery waits for the active delivery lease to expire'
+);
+update public.feedback_reply_attempts
+   set lease_expires_at = now() - interval '1 second'
+ where feedback_id = '99999999-9999-9999-9999-999999999999';
 select ok(
   (select public.admin_recover_feedback_reply('99999999-9999-9999-9999-999999999999', 'sent', '11111111-1111-1111-1111-111111111111')->>'state') = 'SENT',
   'sent recovery resolves a persistPending attempt without resending'
@@ -169,6 +177,10 @@ select throws_ok(
 reset role;
 select ok(has_function_privilege('anon', 'public.admin_claim_feedback_reply(uuid,uuid,text,uuid)', 'EXECUTE') = false, 'anon cannot execute claim RPC');
 select ok(has_function_privilege('authenticated', 'public.admin_finalize_feedback_reply(uuid,uuid,text,uuid)', 'EXECUTE') = false, 'authenticated cannot execute finalize RPC');
+select ok(to_regprocedure('public.admin_settle_feedback_reply_claim(uuid,uuid,text,text,uuid)') is not null, 'settle RPC has the exact five-argument signature');
+select ok(has_function_privilege('service_role', 'public.admin_settle_feedback_reply_claim(uuid,uuid,text,text,uuid)', 'EXECUTE') = true, 'service role can execute settle RPC');
+select ok(has_function_privilege('anon', 'public.admin_settle_feedback_reply_claim(uuid,uuid,text,text,uuid)', 'EXECUTE') = false, 'anon cannot execute settle RPC');
+select ok(has_function_privilege('authenticated', 'public.admin_settle_feedback_reply_claim(uuid,uuid,text,text,uuid)', 'EXECUTE') = false, 'authenticated cannot execute settle RPC');
 select ok(has_function_privilege('service_role', 'public.admin_recover_feedback_reply(uuid,text,uuid)', 'EXECUTE') = true, 'service role retains recovery RPC access');
 select ok(has_function_privilege('anon', 'public.admin_recover_feedback_reply(uuid,text,uuid)', 'EXECUTE') = false, 'anon cannot execute recovery RPC');
 select ok(has_function_privilege('authenticated', 'public.admin_recover_feedback_reply(uuid,text,uuid)', 'EXECUTE') = false, 'authenticated cannot execute recovery RPC');

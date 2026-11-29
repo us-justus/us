@@ -189,8 +189,8 @@ begin
 end;
 $$;
 
-revoke all on function public.admin_settle_feedback_reply_claim(uuid, uuid, text, uuid) from public, anon, authenticated;
-grant execute on function public.admin_settle_feedback_reply_claim(uuid, uuid, text, uuid) to service_role;
+revoke all on function public.admin_settle_feedback_reply_claim(uuid, uuid, text, text, uuid) from public, anon, authenticated;
+grant execute on function public.admin_settle_feedback_reply_claim(uuid, uuid, text, text, uuid) to service_role;
 
 create or replace function public.admin_recover_feedback_reply(
   p_feedback_id uuid,
