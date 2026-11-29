@@ -127,11 +127,13 @@ describe("inside audit — helper (src/lib/inside/audit.ts)", () => {
 
   it("re-checks admin membership for login success (non-admin gains no event)", () => {
     const body = code(src("src/lib/inside/audit.ts"));
-    const i = body.indexOf("recordInsideLoginSuccess");
-    assert.ok(i >= 0);
-    const block = body.slice(i, i + 1200);
-    assert.ok(block.includes("admin_users"), "must re-check membership server-side");
-    assert.ok(block.includes("not authorized"), "must refuse non-admins");
+    const helperAt = body.indexOf("recordInsideAuditEventForVerifiedActor");
+    assert.ok(helperAt >= 0, "verified-actor audit helper must exist");
+    const helperBlock = body.slice(helperAt, helperAt + 1400);
+    assert.ok(helperBlock.includes("admin_users"), "must re-check membership server-side");
+    assert.ok(helperBlock.includes("not authorized"), "must refuse non-admins");
+    const login = code(src("src/app/api/inside/login/route.ts"));
+    assert.ok(login.includes("authenticateInsideAdmin"), "login must use the verified flow");
   });
 
   it("writes only through the server-only service-role client", () => {
@@ -178,19 +180,23 @@ describe("inside audit — login wiring", () => {
 
   it("records ADMIN_LOGIN_SUCCESS after verification", () => {
     const body = login();
-    assert.ok(body.includes("recordInsideLoginSuccess(user.id)"), "actor = session user id");
     assert.ok(
-      body.indexOf("await recordInsideLoginSuccess") > body.indexOf('supabase.rpc("is_admin")'),
-      "success recorded only after authorization",
+      body.includes("recordInsideLoginSuccess(result.userId)"),
+      "actor = server-verified user id",
+    );
+    assert.ok(
+      body.includes("authenticateInsideAdmin"),
+      "success is recorded only after credential + admin verification",
     );
   });
 
   it("records ADMIN_LOGIN_FAILURE on every generic 401 carrying an identifier", () => {
     const body = login();
     const calls = body.match(/await auditFailure\(\)/g) ?? [];
-    // origin, service-role config, server key config, resolver miss,
-    // sign-in failure, missing user, non-admin = 7.
-    assert.ok(calls.length >= 6, `expected failure hooks on all 401 paths, found ${calls.length}`);
+    // service-role misconfig, admin-key misconfig, unresolvable identifier,
+    // credential rejection / non-admin, isolated-client misconfig = 5 hooks.
+    // Malformed bodies (no identifier) and 429/503 verdicts record nothing.
+    assert.ok(calls.length >= 5, `expected failure hooks on all 401 paths, found ${calls.length}`);
     assert.ok(body.includes("recordInsideLoginFailure(identityHash)"));
   });
 
@@ -217,11 +223,14 @@ describe("inside audit — login wiring", () => {
 });
 
 describe("inside audit — logout wiring", () => {
-  it("records ADMIN_LOGOUT from the pre-clear admin identity", () => {
+  it("records ADMIN_LOGOUT after revoking the verified admin session", () => {
     const body = code(src("src/app/api/inside/logout/route.ts"));
-    assert.ok(body.includes('recordInsideAuditEvent("ADMIN_LOGOUT")'));
+    assert.ok(body.includes("recordInsideAuditEventForVerifiedActor"));
+    assert.ok(body.includes('"ADMIN_LOGOUT"'));
+    const auditAt = body.indexOf("await recordInsideAuditEventForVerifiedActor");
+    const clearAfterAudit = body.indexOf("clearInsideCookieHeader()", auditAt);
     assert.ok(
-      body.indexOf("await recordInsideAuditEvent") < body.indexOf("clearInsideCookieHeader()"),
+      auditAt >= 0 && clearAfterAudit > auditAt,
       "audit must run before the cookie is cleared",
     );
   });
@@ -375,15 +384,15 @@ describe("inside audit — authorization and security", () => {
     const body = code(src("src/lib/inside/audit.ts"));
     assert.ok(body.includes("not authorized"), "gate failures must refuse");
     // Every actor written is one of: the verified gate user, the
-    // membership-checked login user, or NULL (failed login). No
-    // request/client-derived shape may appear.
+    // membership-checked login user, the verified actor helper, or NULL
+    // (failed login). No request/client-derived shape may appear.
     const actors = [...body.matchAll(/actorUserId:\s*([^\s,}]+)/g)]
       .map((m) => m[1])
       .filter((a) => a !== "string"); // type annotation, not a write
     assert.ok(actors.length >= 3, "expected all three write paths");
     for (const a of actors) {
       assert.ok(
-        ["gate.userId", "userId", "null"].includes(a),
+        ["gate.userId", "verifiedActorId", "null"].includes(a),
         `actor must be server-verified, got: ${a}`,
       );
     }
@@ -396,10 +405,12 @@ describe("inside audit — authorization and security", () => {
     ]) {
       const body = code(src(rel));
       assert.ok(!body.includes("actor_user_id"), `no actor field in ${rel}`);
+      const sanitized = body
+        .replace(/recordInsideLoginSuccess\(result\.userId\)/g, "recordInsideLoginSuccess(__server_user_id)")
+        .replace(/recordInsideLoginSuccess\(user\.id\)/g, "recordInsideLoginSuccess(__server_user_id)")
+        .replace(/recordInsideAuditEventForVerifiedActor\([^)]*gate\.userId[^)]*\)/g, "recordInsideAuditEventForVerifiedActor(__server_actor)");
       assert.ok(
-        !/recordInside\w+\([^)]*userId[^)]*\)/i.test(
-          body.replace("recordInsideLoginSuccess(user.id)", ""),
-        ),
+        !/recordInside\w+\([^)]*userId[^)]*\)/i.test(sanitized),
         `no caller-supplied actor in ${rel}`,
       );
     }
@@ -439,7 +450,8 @@ describe("inside audit — Step 1 and product regressions", () => {
     assert.ok(!body.includes("adminKey"), "no browser-supplied key may be required");
     assert.ok(body.includes("isInsideConfigured"), "server-side key config guard preserved");
     assert.ok(body.includes("mintInsideSession"), "server-signed session preserved");
-    assert.ok(body.includes('supabase.rpc("is_admin")'), "is_admin() check preserved");
+    const authHelper = code(src("src/lib/inside/login-session.ts"));
+    assert.ok(authHelper.includes('rpc("is_admin")'), "is_admin() check preserved");
     assert.ok(body.includes("resolve_login_email"), "USN resolver preserved");
     assert.ok(body.includes("resolve_phone_login_email"), "phone resolver preserved");
     assert.ok(body.includes("verifySameOrigin"), "Origin check preserved");

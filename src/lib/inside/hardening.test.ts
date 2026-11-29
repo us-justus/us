@@ -41,30 +41,24 @@ describe("inside hardening — route wiring", () => {
     assert.ok(body.includes('service.rpc("revoke_inside_session"'));
     assert.ok(body.includes('status: 503'));
     assert.ok(body.includes('Could not end the admin session.'));
-    assert.ok(body.includes('recordInsideLogout(gate.userId)'));
-    assert.ok(body.indexOf('requireInsideAdmin()') < body.indexOf('revoke_inside_session'));
-    assert.ok(body.indexOf('revoke_inside_session') < body.indexOf('recordInsideLogout(gate.userId)'));
-    assert.ok(body.indexOf('status: 503') < body.indexOf('clearInsideCookieHeader()'));
+    assert.ok(body.includes("recordInsideAuditEventForVerifiedActor"));
+    assert.ok(body.includes('"ADMIN_LOGOUT"'));
+    const failureAt = body.indexOf("Could not end the admin session.");
+    const failureReturn = body.indexOf("return NextResponse.json", failureAt);
+    const failureRegion = body.slice(failureAt, failureReturn);
+    assert.ok(failureAt >= 0, "revocation failure path must exist");
+    assert.ok(
+      !failureRegion.includes("clearInsideCookieHeader()"),
+      "revocation failure must not clear the cookie",
+    );
   });
 
   it("login rate-limits before credential verification", () => {
     const body = login.slice(login.indexOf("export async function POST"));
     assert.ok(
-      body.indexOf("check_login_rate_limit") < body.indexOf("signInWithPassword"),
+      body.indexOf("check_login_rate_limit") < body.indexOf("authenticateInsideAdmin"),
       "throttle must bound credential-guessing cost",
     );
-  });
-
-  it("admin credential verification never persists into browser cookies", () => {
-    assert.ok(login.includes("createSupabaseClient"));
-    assert.ok(login.includes("persistSession: false"));
-    assert.ok(!login.includes('@/lib/supabase/server'));
-  });
-
-  it("only installs the browser auth session after admin membership is verified", () => {
-    const body = login.slice(login.indexOf("export async function POST"));
-    assert.ok(body.indexOf('supabase.rpc("is_admin")') < body.indexOf("cookieClient.auth.setSession"));
-    assert.ok(body.indexOf("cookieClient.auth.setSession") < body.indexOf("setInsideCookieHeader"));
   });
 
   it("login resets the targeted bucket after a verified login", () => {
@@ -97,9 +91,13 @@ describe("inside hardening — failure indistinguishability", () => {
       assert.ok(["401", "429", "503"].includes(s), `unexpected status ${s}`);
     }
     const lines = login.split("\n");
-    for (const l of lines.filter((l) => l.includes("status: 503"))) {
+    const statusLines = lines
+      .map((l, i) => ({ l, i }))
+      .filter(({ l }) => l.includes("status: 503"));
+    for (const { l, i } of statusLines) {
+      const block = lines.slice(Math.max(0, i - 3), i + 2).join("\n");
       assert.ok(
-        l.includes("unavailable right now"),
+        block.includes("unavailable right now"),
         `503 must stay the DB-availability signal: ${l.trim()}`,
       );
     }

@@ -203,125 +203,9 @@ function InsideDashboard({ initial }: { initial: DashboardInitial }) {
       <StudentsPanel />
       <FeedbackPanel />
       <EmailQueuePanel />
-      <EmailQueueReconciliationPanel />
       <ReportsPanel />
       <HealthPanel />
     </div>
-  );
-}
-
-/* ---------------- uncertain waitlist email reconciliation ---------------- */
-
-type ReconciliationRow = {
-  id: string;
-  status: "SENDING";
-  attempts: number;
-  updatedAt: string;
-  reason: string;
-};
-
-function EmailQueueReconciliationPanel() {
-  const [rows, setRows] = useState<ReconciliationRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [pending, setPending] = useState<{ row: ReconciliationRow; outcome: "sent" | "not_sent" } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/inside/email-queue/reconcile", { cache: "no-store" });
-      const body = await response.json().catch(() => null) as { rows?: unknown; error?: unknown } | null;
-      if (!response.ok || !Array.isArray(body?.rows)) {
-        throw new Error(typeof body?.error === "string" ? body.error : "Could not load uncertain sends.");
-      }
-      setRows(body.rows as ReconciliationRow[]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load uncertain sends.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  async function reconcile(row: ReconciliationRow, outcome: "sent" | "not_sent") {
-    setBusyId(row.id);
-    setError(null);
-    try {
-      const response = await fetch("/api/inside/email-queue/reconcile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ queueId: row.id, updatedAt: row.updatedAt, outcome }),
-      });
-      const body = await response.json().catch(() => null) as { error?: unknown } | null;
-      if (!response.ok) {
-        throw new Error(typeof body?.error === "string" ? body.error : "Could not reconcile this send.");
-      }
-      setPending(null);
-      await refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not reconcile this send.");
-      await refresh();
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  return (
-    <section aria-label="uncertain email sends" className="mt-4 rounded-[24px] border border-line bg-paper-2 px-5 py-6">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-[11px] uppercase tracking-[0.18em] text-ink-faint">interrupted sends</p>
-        <button type="button" onClick={() => void refresh()} disabled={loading || busyId !== null}
-          className="inline-flex min-h-[44px] items-center rounded-full px-4 py-2 text-[11px] uppercase tracking-[0.12em] text-ink-soft transition-colors hover:bg-accent-wash hover:text-accent-deep disabled:opacity-40">
-          {loading ? "loading…" : "refresh"}
-        </button>
-      </div>
-      <p className="mt-2 text-[12px] leading-5 text-ink-soft">
-        Review sends whose provider outcome could not be confirmed. This never sends an email.
-      </p>
-      {error && <FieldError msg={error} />}
-      {loading ? (
-        <p className="mt-3 text-[12px] text-ink-faint">checking…</p>
-      ) : rows.length === 0 ? (
-        <p className="mt-3 text-[12px] text-ink-faint">No interrupted sends need review.</p>
-      ) : (
-        <div className="mt-3 divide-y divide-line">
-          {rows.map((row) => (
-            <div key={row.id} className="py-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[13px] text-ink">Attempt {row.attempts} · {row.reason}</p>
-                <span className="text-[11px] uppercase tracking-[0.12em] text-ink-faint">SENDING</span>
-              </div>
-              <p className="mt-1 text-[11px] text-ink-faint">Updated {formatQueueTime(row.updatedAt)}</p>
-              {pending?.row.id === row.id ? (
-                <div className="mt-3 rounded-2xl border border-line bg-paper px-3 py-3">
-                  <p className="text-[12px] leading-5 text-ink">
-                    {pending.outcome === "sent"
-                      ? "Confirm that the provider accepted this email. It will be marked SENT."
-                      : "Confirm that the provider did not send this email. It will be marked FAILED and available for an explicit retry."}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button type="button" variant="ghost" onClick={() => setPending(null)} disabled={busyId === row.id}>cancel</Button>
-                    <Button type="button" onClick={() => void reconcile(row, pending.outcome)} disabled={busyId === row.id}>
-                      {busyId === row.id ? "saving…" : "confirm"}
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button type="button" variant="subtle" onClick={() => setPending({ row, outcome: "sent" })} disabled={busyId !== null}>confirm sent</Button>
-                  <Button type="button" variant="ghost" onClick={() => setPending({ row, outcome: "not_sent" })} disabled={busyId !== null}>confirm not sent</Button>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -356,6 +240,13 @@ type EmailQueueSendResult = {
   remaining: number;
 };
 
+type InterruptedSendRow = {
+  queueId: string;
+  updatedAt: string;
+  attempts: number;
+  reason: "unconfirmed" | "interrupted";
+};
+
 function formatQueueTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -366,6 +257,255 @@ function formatQueueTime(iso: string): string {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/**
+ * Explicit review for rows left in SENDING. This block never sends email:
+ * it only records an admin decision after the provider was checked.
+ */
+function InterruptedSendReview({
+  count,
+  onChanged,
+}: {
+  count: number;
+  onChanged: () => Promise<void>;
+}) {
+  const [rows, setRows] = useState<InterruptedSendRow[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<{
+    queueId: string;
+    outcome: "sent" | "not_sent";
+  } | null>(null);
+  const [acting, setActing] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadRows = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/inside/email-queue/reconcile", {
+        cache: "no-store",
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: unknown;
+        rows?: unknown;
+      } | null;
+      if (!res.ok) {
+        throw new Error(
+          typeof json?.error === "string"
+            ? json.error
+            : "Could not load interrupted sends.",
+        );
+      }
+      setRows(Array.isArray(json?.rows) ? (json.rows as InterruptedSendRow[]) : []);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not load interrupted sends.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (count <= 0) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/inside/email-queue/reconcile", {
+          cache: "no-store",
+        });
+        const json = (await res.json().catch(() => null)) as {
+          error?: unknown;
+          rows?: unknown;
+        } | null;
+        if (cancelled) return;
+        if (!res.ok) {
+          throw new Error(
+            typeof json?.error === "string"
+              ? json.error
+              : "Could not load interrupted sends.",
+          );
+        }
+        setRows(Array.isArray(json?.rows) ? (json.rows as InterruptedSendRow[]) : []);
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Could not load interrupted sends.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [count]);
+
+  async function reconcile(
+    row: InterruptedSendRow,
+    outcome: "sent" | "not_sent",
+  ) {
+    if (acting !== null) return;
+    setActing(row.queueId);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/inside/email-queue/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          queueId: row.queueId,
+          outcome,
+          expectedUpdatedAt: row.updatedAt,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: unknown;
+        changed?: unknown;
+        auditRecorded?: unknown;
+      } | null;
+      if (!res.ok) {
+        throw new Error(
+          typeof json?.error === "string"
+            ? json.error
+            : "Could not record the review.",
+        );
+      }
+      const changed = json?.changed === true;
+      setNotice(
+        changed
+          ? outcome === "sent"
+            ? "Recorded as sent. No email was sent from this review."
+            : "Released for a future retry. No email was sent from this review."
+          : "That row was already settled. Nothing changed.",
+      );
+      if (json?.auditRecorded === false) {
+        setNotice((current) =>
+          `${current ?? ""} The decision is saved, but its audit entry failed — check the server log.`.trim(),
+        );
+      }
+      setConfirming(null);
+      await onChanged();
+      await loadRows();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not record the review.");
+    } finally {
+      setActing(null);
+    }
+  }
+
+  if (count <= 0) return null;
+
+  return (
+    <div className="mt-5 rounded-[24px] border border-accent-soft bg-accent-wash px-4 py-4">
+      <p className="text-[11px] uppercase tracking-[0.18em] text-ink-faint">
+        interrupted sends
+      </p>
+      <p className="mt-2 text-[12px] leading-5 text-ink-soft">
+        These rows were claimed for sending but never recorded a final state.
+        Check the email provider before deciding. No email is sent from this
+        review.
+      </p>
+      <p className="mt-1 text-[11px] leading-5 text-ink-faint">
+        If a send is running now, wait for it to finish before reviewing.
+      </p>
+
+      {loading && <p className="mt-3 text-[12px] text-ink-faint">loading…</p>}
+      {error && <FieldError msg={error} />}
+      {notice && (
+        <p className="mt-3 text-[12px] leading-5 text-ink-soft" aria-live="polite">
+          {notice}
+        </p>
+      )}
+
+      {rows.length > 0 && (
+        <ul className="mt-3 divide-y divide-line">
+          {rows.map((row) => (
+            <li key={row.queueId} className="py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[13px] text-ink">
+                  queue {row.queueId.slice(0, 8)}
+                </p>
+                <span className="rounded-full border border-line bg-paper px-2.5 py-1 text-[10px] uppercase tracking-[0.12em] text-ink-soft">
+                  {row.reason === "unconfirmed"
+                    ? "unconfirmed delivery"
+                    : "interrupted"}
+                </span>
+              </div>
+              <p className="mt-1 text-[12px] leading-5 text-ink-soft">
+                last updated {formatQueueTime(row.updatedAt)} ·{" "}
+                {row.attempts} {row.attempts === 1 ? "attempt" : "attempts"}
+              </p>
+
+              {confirming?.queueId === row.queueId ? (
+                <div className="mt-3 rounded-2xl border border-line bg-paper px-3 py-3">
+                  <p className="text-[12px] leading-5 text-ink">
+                    {confirming.outcome === "sent"
+                      ? "Only record SENT if the provider confirms delivery. No email is sent now."
+                      : "Only release this row if the provider confirms no delivery. No email is sent now; a later send may retry it."}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setConfirming(null)}
+                      disabled={acting === row.queueId}
+                    >
+                      cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => void reconcile(row, confirming.outcome)}
+                      disabled={acting === row.queueId}
+                    >
+                      {acting === row.queueId
+                        ? "recording…"
+                        : confirming.outcome === "sent"
+                          ? "record sent"
+                          : "release for retry"}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      setConfirming({ queueId: row.queueId, outcome: "sent" })
+                    }
+                    disabled={acting !== null}
+                  >
+                    mark sent
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() =>
+                      setConfirming({
+                        queueId: row.queueId,
+                        outcome: "not_sent",
+                      })
+                    }
+                    disabled={acting !== null}
+                  >
+                    mark not sent
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!loading && rows.length === 0 && (
+        <p className="mt-3 text-[12px] leading-5 text-ink-faint">
+          No rows need review right now.
+        </p>
+      )}
+    </div>
+  );
 }
 
 function EmailQueuePanel() {
@@ -1010,6 +1150,11 @@ function EmailQueuePanel() {
           )}
         </div>
       )}
+
+      <InterruptedSendReview
+        count={summary?.sending ?? 0}
+        onChanged={loadSummary}
+      />
     </section>
   );
 }
@@ -1654,6 +1799,7 @@ function FeedbackPanel() {
         const j = (await res.json().catch(() => null)) as {
           error?: unknown;
           state?: unknown;
+          leaseExpiresAt?: unknown;
         } | null;
         if (cancelled || requestId !== attemptRequestId.current) return;
         if (!res.ok) {
@@ -1664,12 +1810,15 @@ function FeedbackPanel() {
               : "Could not read the reply state.",
           );
         }
-        const view = feedbackRecoveryView(j?.state);
+        const view = feedbackRecoveryView(
+          j?.state,
+          typeof j?.leaseExpiresAt === "string" ? j.leaseExpiresAt : null,
+        );
         if (!view) throw new Error("Could not read the reply state.");
         setAttempt({ id, view });
       } catch (e) {
         if (!cancelled && requestId === attemptRequestId.current) {
-          setAttempt({ id, view: { state: null, recoverable: false } });
+          setAttempt({ id, view: { state: null, recoverable: false, reason: null } });
           setError(
             e instanceof Error ? e.message : "Could not read the reply state.",
           );
@@ -1716,6 +1865,7 @@ function FeedbackPanel() {
                   ? "SENDING"
                   : "UNCONFIRMED",
               recoverable: true,
+              reason: null,
             },
           });
         }
@@ -1757,6 +1907,7 @@ function FeedbackPanel() {
         error?: unknown;
         ok?: unknown;
         state?: unknown;
+        leaseExpiresAt?: unknown;
       } | null;
       if (!res.ok || j?.ok !== true) {
         const errMsg: unknown = j?.error;
@@ -1766,7 +1917,10 @@ function FeedbackPanel() {
             : "Could not recover the reply.",
         );
       }
-      const view = feedbackRecoveryView(j?.state);
+      const view = feedbackRecoveryView(
+        j?.state,
+        typeof j?.leaseExpiresAt === "string" ? j.leaseExpiresAt : null,
+      );
       if (!view) throw new Error("Could not recover the reply.");
       setAttempt({ id: f.id, view });
       if (outcome === "sent") setReply("");

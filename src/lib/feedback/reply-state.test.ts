@@ -77,31 +77,62 @@ describe("feedback reply — provider failure settlement", () => {
 });
 
 describe("feedback reply — recovery state projection", () => {
-  it("offers recovery only for ambiguous or unconfirmed attempts", () => {
+  it("offers recovery for a lease-less or unconfirmed attempt", () => {
     for (const state of ["SENDING", "UNCONFIRMED"]) {
       assert.deepEqual(feedbackRecoveryView(state), {
         state,
         recoverable: true,
+        reason: null,
       });
     }
+  });
+
+  it("blocks recovery while a SENDING attempt holds a live delivery lease", () => {
+    const now = 1_800_000_000_000;
+    assert.deepEqual(feedbackRecoveryView("SENDING", now + 60_000, now), {
+      state: "SENDING",
+      recoverable: false,
+      reason: "in_progress",
+    });
+  });
+
+  it("offers recovery for a SENDING attempt whose lease has expired", () => {
+    const now = 1_800_000_000_000;
+    assert.deepEqual(feedbackRecoveryView("SENDING", now - 60_000, now), {
+      state: "SENDING",
+      recoverable: true,
+      reason: null,
+    });
+  });
+
+  it("treats a missing lease as recoverable for a SENDING attempt", () => {
+    assert.deepEqual(feedbackRecoveryView("SENDING", null, 1_800_000_000_000), {
+      state: "SENDING",
+      recoverable: true,
+      reason: null,
+    });
   });
 
   it("hides recovery for terminal attempts and missing attempts", () => {
     assert.deepEqual(feedbackRecoveryView("SENT"), {
       state: "SENT",
       recoverable: false,
+      reason: null,
     });
     assert.deepEqual(feedbackRecoveryView("RELEASED"), {
       state: "RELEASED",
       recoverable: false,
+      reason: null,
     });
     assert.deepEqual(feedbackRecoveryView(null), {
       state: null,
       recoverable: false,
+      reason: null,
     });
     assert.deepEqual(feedbackRecoveryView(undefined), {
       state: null,
       recoverable: false,
+      reason: null,
     });
   });
 

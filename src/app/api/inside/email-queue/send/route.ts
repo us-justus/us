@@ -171,13 +171,16 @@ export async function POST(req: Request) {
       if (!photo) return "photo incomplete";
       const { data: vr } = await service
         .from("verification_records")
-        .select("email")
+        .select("email, email_verified_at")
         .eq("user_id", row.user_id)
         .maybeSingle();
       const current = normalizedEmail(
         (vr as { email?: unknown } | null)?.email,
       );
       if (!current) return "email invalid";
+      const verifiedAt = (vr as { email_verified_at?: unknown } | null)
+        ?.email_verified_at;
+      if (!verifiedAt) return "email unverified";
       if (current !== row.email) return "email changed";
       return null;
     },

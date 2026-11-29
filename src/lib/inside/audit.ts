@@ -154,40 +154,20 @@ export async function recordInsideAuditEvent(
 }
 
 /**
- * ADMIN_LOGOUT after the signed session has been revoked. The caller must
- * pass the actor returned by requireInsideAdmin() BEFORE revocation; this
- * helper re-checks current admin membership without requiring the revoked
- * live session to remain valid.
+ * Attributed event for a caller that has ALREADY verified the actor through
+ * requireInsideAdmin() and then invalidated the session (logout). The actor
+ * id is server-derived; membership is re-checked here so a misused call
+ * still cannot fabricate an event for a non-admin. No request/client value
+ * may be passed as `verifiedActorId`.
  */
-export async function recordInsideLogout(userId: string): Promise<InsideAuditResult> {
-  let service: ReturnType<typeof createServiceRoleClient>;
-  try {
-    service = createServiceRoleClient();
-  } catch {
-    console.error("[inside] audit unavailable: service-role misconfigured");
-    return { ok: false, error: "audit unavailable" };
-  }
-  try {
-    const { data, error } = await service
-      .from("admin_users")
-      .select("user_id")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (error || !data) return { ok: false, error: "not authorized" };
-  } catch {
-    return { ok: false, error: "audit unavailable" };
-  }
-  return insertAuditEvent({ actorUserId: userId, action: "ADMIN_LOGOUT" });
-}
-
-/**
- * ADMIN_LOGIN_SUCCESS for the just-verified login session. The user id is
- * the server-derived session user (never client input); admin membership
- * is re-checked here via the privileged client, so misuse with a
- * non-admin id cannot fabricate a success event.
- */
-export async function recordInsideLoginSuccess(
-  userId: string,
+export async function recordInsideAuditEventForVerifiedActor(
+  verifiedActorId: string,
+  action: InsideAuditAction,
+  opts?: {
+    targetType?: string;
+    targetId?: string;
+    metadata?: InsideAuditMetadata;
+  },
 ): Promise<InsideAuditResult> {
   let service: ReturnType<typeof createServiceRoleClient>;
   try {
@@ -200,16 +180,31 @@ export async function recordInsideLoginSuccess(
     const { data, error } = await service
       .from("admin_users")
       .select("user_id")
-      .eq("user_id", userId)
+      .eq("user_id", verifiedActorId)
       .maybeSingle();
     if (error || !data) return { ok: false, error: "not authorized" };
   } catch {
     return { ok: false, error: "audit unavailable" };
   }
   return insertAuditEvent({
-    actorUserId: userId,
-    action: "ADMIN_LOGIN_SUCCESS",
+    actorUserId: verifiedActorId,
+    action,
+    targetType: opts?.targetType ?? null,
+    targetId: opts?.targetId ?? null,
+    metadata: opts?.metadata ?? null,
   });
+}
+
+/**
+ * ADMIN_LOGIN_SUCCESS for the just-verified login session. The user id is
+ * the server-derived session user (never client input); admin membership
+ * is re-checked here via the privileged client, so misuse with a
+ * non-admin id cannot fabricate a success event.
+ */
+export async function recordInsideLoginSuccess(
+  userId: string,
+): Promise<InsideAuditResult> {
+  return recordInsideAuditEventForVerifiedActor(userId, "ADMIN_LOGIN_SUCCESS");
 }
 
 /**

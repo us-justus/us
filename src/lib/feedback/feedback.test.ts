@@ -532,7 +532,7 @@ describe("feedback — reply flow (recipient, order, failure behavior)", () => {
     const postAt = body.indexOf("export async function POST(");
     const get = body.slice(getAt, postAt);
     assert.ok(get.includes('from("feedback_reply_attempts")'));
-    assert.ok(get.includes('.select("state")'), "only the state column is read");
+    assert.ok(get.includes('.select("state, lease_expires_at")'), "only the state and lease are read");
     assert.ok(get.includes("feedbackRecoveryView"), "the response is projected through the allowlist");
     assert.ok(get.includes("status: 400"), "invalid feedback ids are rejected");
     assert.ok(!/NextResponse\.json\(data\)/.test(get), "raw rows are never returned");

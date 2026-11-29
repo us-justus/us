@@ -55,7 +55,7 @@ export async function GET(req: Request) {
 
   const { data, error } = await service
     .from("feedback_reply_attempts")
-    .select("state")
+    .select("state, lease_expires_at")
     .eq("feedback_id", feedbackId)
     .maybeSingle();
   if (error) {
@@ -68,14 +68,22 @@ export async function GET(req: Request) {
     );
   }
 
-  const view = feedbackRecoveryView((data as { state?: unknown } | null)?.state);
+  const row = (data as { state?: unknown; lease_expires_at?: unknown } | null) ?? null;
+  const lease =
+    typeof row?.lease_expires_at === "string" ? row.lease_expires_at : null;
+  const view = feedbackRecoveryView(row?.state, lease, Date.now());
   if (!view) {
     return NextResponse.json(
       { error: "Could not read the reply state." },
       { status: 500 },
     );
   }
-  return NextResponse.json(view);
+  return NextResponse.json({
+    state: view.state,
+    recoverable: view.recoverable,
+    reason: view.reason,
+    leaseExpiresAt: view.state === "SENDING" ? lease : null,
+  });
 }
 
 export async function POST(req: Request) {
@@ -133,11 +141,30 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ error: "Could not recover the reply." }, { status: 500 });
   }
-  const result = data as { ok?: unknown; state?: unknown; changed?: unknown } | null;
+  const result = data as {
+    ok?: unknown;
+    state?: unknown;
+    changed?: unknown;
+    reason?: unknown;
+  } | null;
   if (result?.ok !== true) {
+    const reason = typeof result?.reason === "string" ? result.reason : "error";
+    // An active delivery lease (SENDING with a live lease) is not yet an
+    // admin decision — never allow marking or releasing it.
+    if (reason === "in_progress") {
+      return NextResponse.json(
+        { error: "That reply is still being processed — check before retrying." },
+        { status: 409 },
+      );
+    }
+    if (reason === "claim_lost") {
+      return NextResponse.json(
+        { error: "That reply attempt is no longer recoverable." },
+        { status: 404 },
+      );
+    }
     return NextResponse.json({ error: "Could not recover the reply." }, { status: 500 });
   }
-
   if (outcome === "sent" && result.changed === true) {
     const { data: fb } = await service
       .from("feedback")

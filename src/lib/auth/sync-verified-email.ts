@@ -15,10 +15,11 @@ export async function syncVerifiedEmailFromUser(
 ): Promise<VerifiedEmailSyncResult> {
   if (!user || !hasRealVerifiedEmail(user)) return { ok: false, reason: "unverified" };
   const email = user.email?.trim();
-  const confirmedAt =
-    user.email_confirmed_at ??
-    (user as unknown as { confirmed_at?: string | null }).confirmed_at ??
-    null;
+  // Email-specific proof only. `confirmed_at` also reflects phone
+  // confirmation and must never promote an unverified email.
+  const confirmedAt = (
+    user as User & { email_confirmed_at?: string | null }
+  ).email_confirmed_at;
   if (!email || !confirmedAt) return { ok: false, reason: "unverified" };
 
   try {

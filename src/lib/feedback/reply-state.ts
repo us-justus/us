@@ -57,19 +57,39 @@ export type FeedbackReplyAttemptState =
 export type FeedbackRecoveryView = {
   state: FeedbackReplyAttemptState | null;
   recoverable: boolean;
+  /**
+   * "in_progress" means a SENDING claim still holds a live delivery lease;
+   * recovery must wait for the lease to expire before an admin decides.
+   */
+  reason: "in_progress" | null;
 };
 
 export function feedbackRecoveryView(
   state: unknown,
+  leaseExpiresAt: string | number | null = null,
+  now: number = Date.now(),
 ): FeedbackRecoveryView | null {
   if (state === null || state === undefined) {
-    return { state: null, recoverable: false };
+    return { state: null, recoverable: false, reason: null };
   }
   if (state === "SENDING" || state === "UNCONFIRMED") {
-    return { state, recoverable: true };
+    if (state === "SENDING") {
+      const lease =
+        typeof leaseExpiresAt === "number"
+          ? leaseExpiresAt
+          : typeof leaseExpiresAt === "string"
+            ? Date.parse(leaseExpiresAt)
+            : null;
+      const leaseActive =
+        lease !== null && Number.isFinite(lease) && lease > now;
+      if (leaseActive) {
+        return { state, recoverable: false, reason: "in_progress" };
+      }
+    }
+    return { state, recoverable: true, reason: null };
   }
   if (state === "SENT" || state === "RELEASED") {
-    return { state, recoverable: false };
+    return { state, recoverable: false, reason: null };
   }
   return null;
 }

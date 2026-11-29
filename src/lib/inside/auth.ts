@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import {
   INSIDE_COOKIE,
   INSIDE_SESSION_TTL_MS,
@@ -86,12 +87,21 @@ export async function requireInsideAdmin(): Promise<{ userId: string } | null> {
   const expected = sign(parsed.userId, parsed.exp);
   if (!safeEqual(raw, expected)) return null;
 
-  const supabase = await createClient();
-  const { data: revoked, error: revokedError } = await supabase.rpc(
+  // Revocation is a server-only check: the raw cookie is a bearer token,
+  // so exposing a boolean oracle to authenticated clients is unnecessary.
+  let service: ReturnType<typeof createServiceRoleClient>;
+  try {
+    service = createServiceRoleClient();
+  } catch {
+    return null;
+  }
+  const { data: revoked, error: revokedError } = await service.rpc(
     "is_inside_session_revoked",
     { p_token: raw },
   );
   if (revokedError || revoked === true) return null;
+
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

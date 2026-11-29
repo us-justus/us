@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { createClient as createCookieClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
+import { createIsolatedAuthClient } from "@/lib/supabase/isolated";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { normalizeUSN, validateUSN } from "@/lib/verification/usn";
 import {
@@ -8,6 +8,7 @@ import {
   mintInsideSession,
   setInsideCookieHeader,
 } from "@/lib/inside/auth";
+import { authenticateInsideAdmin, type InsideVerifierClient } from "@/lib/inside/login-session";
 import {
   hashAdminLoginIdentity,
   recordInsideLoginFailure,
@@ -153,17 +154,10 @@ export async function POST(req: Request) {
 
   // Credential resolution runs through the server-only service-role client:
   // anon EXECUTE on both resolvers was revoked (login abuse protection), so
-  // the anon session client can no longer call them. Sign-in below stays on
-  // the session client (cookies); the is_admin() authorization is unchanged.
+  // the anon session client can no longer call them. Credential verification
+  // and the is_admin() check happen on a non-persisting client below.
   // ADMIN_SECRET_KEY is used only server-side to sign the session cookie on
   // success — it is never read from the request.
-  // Isolated, non-persistent auth client: rejected credentials must never
-  // overwrite the browser session cookies.
-  const supabase = createSupabaseClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
-  );
   let email: string | null = null;
 
   if (idRaw.includes("@")) {
@@ -200,46 +194,33 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: GENERIC }, { status: 401 });
   }
 
-  const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({ email, password: pw });
-  if (signInError) {
+  // Verify credentials and admin membership WITHOUT touching the
+  // cookie-backed product session. Only a fully authorized admin may
+  // replace that session, so a rejected login preserves the existing one.
+  let verifier: InsideVerifierClient;
+  try {
+    verifier = createIsolatedAuthClient();
+  } catch {
+    console.error("[inside] login unavailable: Supabase client misconfigured");
     await auditFailure();
     return NextResponse.json({ error: GENERIC }, { status: 401 });
   }
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    await auditFailure();
-    return NextResponse.json({ error: GENERIC }, { status: 401 });
-  }
-
-  // Explicit authorization: the authenticated session alone is never
-  // sufficient — the user must hold a current admin_users membership.
-  const { data: admin, error: adminError } = await supabase.rpc("is_admin");
-  if (adminError || admin !== true) {
-    // Do not destroy a valid product session when the same account is not an
-    // inside admin. The signed inside cookie is minted only below.
-    await auditFailure();
-    return NextResponse.json({ error: GENERIC }, { status: 401 });
-  }
-
-  // Only after the isolated client has verified admin membership do we
-  // install the intended admin Supabase session in browser cookies. Failed
-  // non-admin attempts never touch the existing product session.
-  const verifiedSession = signInData.session;
-  if (!verifiedSession) {
-    await auditFailure();
-    return NextResponse.json({ error: GENERIC }, { status: 401 });
-  }
-  const cookieClient = await createCookieClient();
-  const { error: cookieSessionError } = await cookieClient.auth.setSession({
-    access_token: verifiedSession.access_token,
-    refresh_token: verifiedSession.refresh_token,
+  const cookieClient = await createClient();
+  const result = await authenticateInsideAdmin({
+    email,
+    password: pw,
+    verifier,
+    cookieClient,
   });
-  if (cookieSessionError) {
-    console.error("[inside] login unavailable: could not persist verified admin session");
-    return NextResponse.json({ error: "Inside is unavailable right now." }, { status: 503 });
+  if (!result.ok) {
+    if (result.reason === "persist") {
+      return NextResponse.json(
+        { error: "Inside is unavailable right now." },
+        { status: 503 },
+      );
+    }
+    await auditFailure();
+    return NextResponse.json({ error: GENERIC }, { status: 401 });
   }
 
   // Best-effort: a fully verified login clears the caller's targeted bucket
@@ -254,10 +235,10 @@ export async function POST(req: Request) {
   // must not revoke or fake the login — the failure is server-logged and
   // the login still succeeds (see src/lib/inside/audit.ts).
   try {
-    await recordInsideLoginSuccess(user.id);
+    await recordInsideLoginSuccess(result.userId);
   } catch {}
 
   const res = NextResponse.json({ ok: true });
-  res.headers.append("Set-Cookie", setInsideCookieHeader(mintInsideSession(user.id)));
+  res.headers.append("Set-Cookie", setInsideCookieHeader(mintInsideSession(result.userId)));
   return res;
 }

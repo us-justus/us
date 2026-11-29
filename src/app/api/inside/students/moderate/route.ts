@@ -72,6 +72,7 @@ export async function POST(req: Request) {
   }
 
   const supabase = createServiceRoleClient();
+  const wantActive = action === "restore";
   const { data, error } = await supabase.rpc("admin_set_student_active_audited", {
     p_actor_id: gate.userId,
     p_target_user_id: userId,

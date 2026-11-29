@@ -13,6 +13,7 @@ describe("inside service-role admin actor boundary", () => {
       "src/app/api/inside/feedback/route.ts",
       "src/app/api/inside/reports/route.ts",
       "src/app/api/inside/email-queue/route.ts",
+      "src/app/api/inside/email-queue/reconcile/route.ts",
       "src/app/api/inside/students/moderate/route.ts",
       "src/app/api/inside/reports/resolve/route.ts",
       "src/app/api/inside/feedback/resolve/route.ts",
