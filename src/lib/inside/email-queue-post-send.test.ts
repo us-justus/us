@@ -97,7 +97,7 @@ describe("post-send state logic — persisted summary is the source of truth", (
     );
     assert.equal(getQueueRemaining({ pending: 2, sending: 1 }), 3);
     // Pending plus failed mix still offers the send path (the send route
-    // itself narrows to PENDING + retryable FAILED + stale SENDING, so
+    // itself narrows to PENDING + retryable FAILED; SENDING rows require explicit reconciliation, so
     // SENT rows are never candidates).
     assert.equal(
       getQueueSendState({ pending: 1, sent: 1, failed: 1 }),

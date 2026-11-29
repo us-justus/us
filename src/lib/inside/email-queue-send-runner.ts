@@ -10,8 +10,8 @@
  *   - skipped/sent/failed increment only when their status update persists;
  *   - unrecorded counts claimed rows whose terminal update did not persist.
  * A successful provider call whose SENT update fails is best-effort marked
- * UNCONFIRMED (status stays SENDING + last_error marker) so stale-SENDING
- * recovery cannot resend it automatically.
+ * UNCONFIRMED (status stays SENDING + last_error marker). SENDING rows are
+ * never automatic candidates; explicit reconciliation resolves uncertainty.
  */
 
 export type QueueSendRow = {
@@ -64,8 +64,6 @@ export type QueueSendCounts = {
 
 export const STALE_SENDING_MS = 10 * 60 * 1000;
 export const TEMPORARY_RETRY_MS = 5 * 60 * 1000;
-const UNCONFIRMED_MARKER = "unconfirmed:";
-
 export function isRetryableFailed(row: QueueSendRow, now: number): boolean {
   if (row.status !== "FAILED") return false;
   if (!row.last_error || !row.last_error.startsWith("temporary:")) return false;
@@ -75,23 +73,6 @@ export function isRetryableFailed(row: QueueSendRow, now: number): boolean {
   return due <= now;
 }
 
-/** A SENT update that failed after provider success must never be retried. */
-export function isUnconfirmedSending(row: QueueSendRow): boolean {
-  return (
-    row.status === "SENDING" &&
-    typeof row.last_error === "string" &&
-    row.last_error.startsWith(UNCONFIRMED_MARKER)
-  );
-}
-
-export function isStaleSending(row: QueueSendRow, now: number): boolean {
-  if (row.status !== "SENDING") return false;
-  if (isUnconfirmedSending(row)) return false;
-  const updated = Date.parse(row.updated_at);
-  if (Number.isNaN(updated)) return true;
-  return now - updated >= STALE_SENDING_MS;
-}
-
 export function selectSendCandidates(
   rows: QueueSendRow[],
   now: number,
@@ -99,8 +80,7 @@ export function selectSendCandidates(
   return rows.filter(
     (row) =>
       row.status === "PENDING" ||
-      isRetryableFailed(row, now) ||
-      isStaleSending(row, now),
+      isRetryableFailed(row, now),
   );
 }
 

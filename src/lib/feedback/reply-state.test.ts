@@ -5,6 +5,7 @@ import {
   feedbackRecoveryView,
   providerFailurePlan,
 } from "./reply-state.ts";
+import { sendFeedbackReplyEmail } from "./reply-email.ts";
 
 describe("feedback reply — claim failure mapping", () => {
   it("refuses resolved feedback before any send", () => {
@@ -53,14 +54,22 @@ describe("feedback reply — provider failure settlement", () => {
     assert.equal(p.settle, "RELEASED");
   });
 
-  it("releases the claim for a definite temporary (5xx) response", () => {
+  it("keeps a 5xx claim unconfirmed because acceptance is uncertain", () => {
     const p = providerFailurePlan({
       kind: "temporary_failure",
       detail: "http 503",
-      ambiguous: false,
+      ambiguous: true,
+    });
+    assert.equal(p.settle, "UNCONFIRMED");
+    assert.equal(p.unconfirmed, true);
+  });
+
+  it("still releases a definite provider 4xx rejection", () => {
+    const p = providerFailurePlan({
+      kind: "permanent_failure",
+      detail: "http 422",
     });
     assert.equal(p.settle, "RELEASED");
-    assert.equal(p.unconfirmed, undefined);
   });
 
   it("keeps ambiguous timeouts unconfirmed to prevent a duplicate send", () => {
@@ -73,6 +82,55 @@ describe("feedback reply — provider failure settlement", () => {
     assert.equal(p.unconfirmed, true);
     assert.equal(p.emailSent, false);
     assert.match(p.error, /could not be confirmed/i);
+  });
+});
+
+describe("feedback reply provider response classification", () => {
+  async function withBrevoEnv<T>(run: () => Promise<T>): Promise<T> {
+    const previous = {
+      key: process.env.BREVO_API_KEY,
+      email: process.env.BREVO_SENDER_EMAIL,
+    };
+    process.env.BREVO_API_KEY = "test-key";
+    process.env.BREVO_SENDER_EMAIL = "sender@example.com";
+    try {
+      return await run();
+    } finally {
+      if (previous.key === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = previous.key;
+      if (previous.email === undefined) delete process.env.BREVO_SENDER_EMAIL;
+      else process.env.BREVO_SENDER_EMAIL = previous.email;
+    }
+  }
+
+  it("marks HTTP 5xx ambiguous and a provider 4xx as definite rejection", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      await withBrevoEnv(async () => {
+        globalThis.fetch = async () => new Response("server error", { status: 503 });
+        const uncertain = await sendFeedbackReplyEmail({ to: "student@example.com", username: null, replyBody: "hello" });
+        assert.deepEqual(uncertain, { kind: "temporary_failure", detail: "http 503", ambiguous: true });
+        globalThis.fetch = async () => new Response("rejected", { status: 422 });
+        const rejected = await sendFeedbackReplyEmail({ to: "student@example.com", username: null, replyBody: "hello" });
+        assert.equal(rejected.kind, "permanent_failure");
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("marks a connection failure ambiguous", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      await withBrevoEnv(async () => {
+        globalThis.fetch = async () => { throw new TypeError("connection reset"); };
+        const result = await sendFeedbackReplyEmail({ to: "student@example.com", username: null, replyBody: "hello" });
+        assert.equal(result.kind, "temporary_failure");
+        if (result.kind === "temporary_failure") assert.equal(result.ambiguous, true);
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

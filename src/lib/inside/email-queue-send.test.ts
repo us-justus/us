@@ -142,7 +142,8 @@ describe("waitlist send — Brevo sender library", () => {
     assert.ok(body.includes("providerMessageId"), "provider message id is returned");
     assert.ok(body.includes('"config_error"'), "401/403 or missing config is distinct");
     assert.ok(body.includes('"permanent_failure"'), "4xx rejections are permanent");
-    assert.ok(body.includes('"temporary_failure"'), "5xx/network/timeout is retryable");
+    assert.ok(body.includes('"temporary_failure"'), "5xx/network/timeout use the temporary failure type");
+    assert.ok(body.includes("ambiguous: res.status >= 500"), "5xx outcomes require explicit reconciliation");
     assert.ok(body.includes("timed out"), "timeouts map to temporary failures");
   });
 });
@@ -215,10 +216,10 @@ describe("waitlist send — race-safe idempotency and partial failure", () => {
   it("never resends SENT rows and never rolls back successes", () => {
     const body = code(src(SEND_ROUTE));
     const runner = code(src(SEND_RUNNER));
-    assert.ok(body.includes('["PENDING", "SENDING", "FAILED"]'), "SENT rows are never candidates");
+    assert.ok(body.includes('["PENDING", "FAILED"]'), "SENDING rows are reserved for explicit reconciliation");
     assert.ok(runner.includes("isRetryableFailed"), "only temporary FAILED rows are retryable");
-    assert.ok(runner.includes("isStaleSending"), "stale SENDING claims recover crashes");
-    assert.ok(runner.includes("isUnconfirmedSending"), "unconfirmed provider successes are excluded");
+    assert.ok(!runner.includes("isStaleSending"), "stale SENDING claims are never automatic candidates");
+    assert.ok(runner.includes('row.status === "PENDING"'), "only PENDING rows and due FAILED retries can be sent");
     assert.ok(!/rollback/i.test(body), "successful sends are never rolled back");
     assert.ok(body.includes('.eq("status", "SENDING")'), "final transitions only leave SENDING");
   });

@@ -154,5 +154,8 @@ export async function sendWaitlistEmail(args: {
   if (res.status >= 400 && res.status < 500) {
     return { kind: "permanent_failure", detail };
   }
-  return { kind: "temporary_failure", detail };
+  // A provider 5xx can happen after the message was accepted. Preserve the
+  // SENDING claim as unconfirmed so only explicit admin reconciliation can
+  // decide whether a later send is safe.
+  return { kind: "temporary_failure", detail, ambiguous: res.status >= 500 };
 }

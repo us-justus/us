@@ -122,5 +122,8 @@ export async function sendFeedbackReplyEmail(args: {
   if (res.status >= 400 && res.status < 500) {
     return { kind: "permanent_failure", detail };
   }
-  return { kind: "temporary_failure", detail, ambiguous: false };
+  // A server error does not prove the provider rejected the message: it may
+  // have accepted the request before failing to produce a successful reply.
+  // Keep the claim unconfirmed so recovery requires an explicit admin check.
+  return { kind: "temporary_failure", detail, ambiguous: res.status >= 500 };
 }

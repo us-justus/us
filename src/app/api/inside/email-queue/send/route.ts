@@ -119,7 +119,9 @@ export async function POST(req: Request) {
     .select(
       "id, user_id, email, status, attempts, next_attempt_at, updated_at, last_error",
     )
-    .in("status", ["PENDING", "SENDING", "FAILED"])
+    // SENDING rows are resolved only through the explicit admin
+    // reconciliation route; a stale claim may already have reached Brevo.
+    .in("status", ["PENDING", "FAILED"])
     .order("created_at", { ascending: true })
     .limit(SEND_BATCH_LIMIT);
   if (listError) {

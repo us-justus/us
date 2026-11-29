@@ -105,8 +105,8 @@ export type ProviderFailurePlan = {
 /**
  * Decide what to do with a claim after a provider failure.
  *
- * Definite failures (missing config, 4xx, 5xx response) release the claim
- * for a safe retry. Ambiguous outcomes (timeout/network) stay UNCONFIRMED:
+ * Definite failures (missing config and provider 4xx rejection) release the
+ * claim for a safe retry. Ambiguous outcomes (5xx/timeout/network) stay UNCONFIRMED:
  * the request may have reached Brevo, so an automatic retry could deliver
  * the same email twice. An admin must verify before recovering.
  */
