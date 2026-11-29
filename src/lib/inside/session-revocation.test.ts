@@ -10,7 +10,7 @@ const ROOT = new URL("../../../", import.meta.url);
 const LOGOUT = "src/app/api/inside/logout/route.ts";
 const AUTH = "src/lib/inside/auth.ts";
 const MIGRATION =
-  "supabase/migrations/20261128000002_inside_session_revocation_hardening.sql";
+  "supabase/migrations/20261129000002_inside_session_revocation_hardening.sql";
 
 function src(path: string): string {
   return readFileSync(new URL(path, ROOT), "utf8");

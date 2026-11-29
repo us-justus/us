@@ -1,38 +1,21 @@
 import { NextResponse } from "next/server";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
 import { requireInsideAdmin } from "@/lib/inside/auth";
-import { recordInsideAuditEvent } from "@/lib/inside/audit";
 import { verifySameOrigin } from "@/lib/inside/origin";
 import { insideMutationRateLimit } from "@/lib/inside/mutation-rate-limit";
 import { readJsonBounded } from "@/lib/http/read-json-bounded";
+import { STALE_SENDING_MS } from "@/lib/inside/email-queue-send-runner";
 
-/**
- * Explicit review for interrupted waitlist-email rows (F-13 follow-up).
- *
- * GET lists only queue metadata for rows left in SENDING: queue id,
- * updated_at, attempts, and a classified reason. Recipient addresses are
- * never selected or returned. The exact updated_at value is the version
- * token the admin must send back.
- *
- * POST records an explicit admin decision:
- *   - `sent`     -> SENT, only after the admin verified provider delivery;
- *   - `not_sent` -> FAILED/temporary, only after the admin verified no
- *                   delivery happened. A later explicit send may retry it.
- *
- * This route NEVER calls the email provider and never sends a message.
- * The database function locks the row and rejects a stale updated_at, so
- * two admins cannot overwrite each other. The audit event is best-effort:
- * the durable queue state is already committed and reverting it could
- * cause a duplicate delivery.
- */
 const GENERIC = "Not available.";
+
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type ReconciliationRow = {
   queueId: string;
-  updatedAt: string;
+  status: "SENDING";
   attempts: number;
+  updatedAt: string;
   reason: "unconfirmed" | "interrupted";
 };
 
@@ -42,6 +25,7 @@ function isReconciliationRow(value: unknown): value is ReconciliationRow {
   return (
     typeof row.queueId === "string" &&
     UUID.test(row.queueId) &&
+    row.status === "SENDING" &&
     typeof row.updatedAt === "string" &&
     row.updatedAt.length > 0 &&
     row.updatedAt.length <= 64 &&
@@ -81,6 +65,14 @@ function rpcError(code?: string): NextResponse {
   );
 }
 
+/**
+ * GET /api/inside/email-queue/reconcile — interrupted-send review surface.
+ *
+ * Lists only queue metadata for SENDING rows that have gone stale
+ * (`STALE_SENDING_MS`) and therefore need a human decision. Recipient
+ * addresses are never selected or returned. The exact updated_at value is
+ * the version token the admin must send back.
+ */
 export async function GET() {
   const gate = await requireInsideAdmin();
   if (!gate) return NextResponse.json({ error: GENERIC }, { status: 403 });
@@ -121,9 +113,23 @@ export async function GET() {
     );
   }
 
-  return NextResponse.json({ rows });
+  // Human review covers only stale uncertain sends; live claims self-heal.
+  const staleRows = rows.filter((row) => {
+    const updated = Date.parse(row.updatedAt);
+    return Number.isFinite(updated) && Date.now() - updated >= STALE_SENDING_MS;
+  });
+
+  return NextResponse.json({ rows: staleRows });
 }
 
+/**
+ * POST /api/inside/email-queue/reconcile — record an explicit admin
+ * decision about an interrupted send.
+ *
+ * The decision never sends email. The version-checked RPC (with atomic
+ * audit) commits report-adjacent queue state plus the WAITLIST_EMAIL_RECONCILED
+ * audit event together; an idempotent no-op records nothing.
+ */
 export async function POST(req: Request) {
   if (!verifySameOrigin(req).ok) {
     return NextResponse.json({ error: GENERIC }, { status: 403 });
@@ -205,27 +211,12 @@ export async function POST(req: Request) {
     );
   }
 
-  // No-op when another admin already settled the row: no duplicate event.
-  let auditRecorded = true;
-  if (result.changed === true) {
-    const audited = await recordInsideAuditEvent("WAITLIST_EMAIL_RECONCILED", {
-      targetType: "waitlist_email_queue",
-      targetId: queueId,
-      metadata: {
-        outcome,
-        status: result.status,
-      },
-    });
-    auditRecorded = audited.ok;
-    if (!audited.ok) {
-      console.error("[inside] waitlist reconciliation audit failed");
-    }
-  }
-
+  // changed === true means the version-checked RPC transaction committed the
+  // queue decision plus its audit event; changed === false is an idempotent
+  // no-op that records nothing.
   return NextResponse.json({
     ok: true,
     changed: result.changed,
     status: result.status,
-    auditRecorded,
   });
 }

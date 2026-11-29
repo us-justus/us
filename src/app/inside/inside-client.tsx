@@ -363,7 +363,6 @@ function InterruptedSendReview({
       const json = (await res.json().catch(() => null)) as {
         error?: unknown;
         changed?: unknown;
-        auditRecorded?: unknown;
       } | null;
       if (!res.ok) {
         throw new Error(
@@ -380,11 +379,6 @@ function InterruptedSendReview({
             : "Released for a future retry. No email was sent from this review."
           : "That row was already settled. Nothing changed.",
       );
-      if (json?.auditRecorded === false) {
-        setNotice((current) =>
-          `${current ?? ""} The decision is saved, but its audit entry failed — check the server log.`.trim(),
-        );
-      }
       setConfirming(null);
       await onChanged();
       await loadRows();
