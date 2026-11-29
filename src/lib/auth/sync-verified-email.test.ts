@@ -32,7 +32,7 @@ const MIGRATION_URL = new URL(
   import.meta.url,
 );
 const CORRECTION_URL = new URL(
-  "../../../supabase/migrations/20261128000001_email_verification_email_specific.sql",
+  "../../../supabase/migrations/20261129000001_email_verification_email_specific.sql",
   import.meta.url,
 );
 
