@@ -291,6 +291,12 @@ jobs:
           fi
           exit "${status}"
 
+      # Next.js 16.4 loads server/preview-props.json at server startup. OpenNext
+      # must inline it into the Worker; otherwise every request returns 500 with
+      # `Unexpected loadManifest(/.next/server/preview-props.json) call!`.
+      - name: Assert Next.js startup manifests are inlined
+        run: node scripts/verify-opennext-manifests.mjs
+
       # 2/4: build with the output produced by the previous run present.
       - name: Build again with generated output present
         run: |
