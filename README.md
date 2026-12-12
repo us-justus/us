@@ -5,7 +5,7 @@
 <h1 align="center">us</h1>
 <p align="center"><strong>just us.</strong><br>A private space to meet people from your own college.</p>
 <p align="center">
-  <a href="https://us-justus.in"><img src="https://img.shields.io/badge/Visit_us-ff6666?style=for-the-badge&logo=heart&logoColor=white" alt="Visit us"></a>
+  <a href="https://us-justus.in"><img src="https://img.shields.io/badge/Visit_us-e7655b?style=for-the-badge&logo=heart&logoColor=white" alt="Visit us"></a>
   <a href="https://github.com/us-justus/us/issues"><img src="https://img.shields.io/badge/Report_an_issue-171615?style=for-the-badge&logo=github&logoColor=white" alt="Report an issue"></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/Contribute-f4c9c5?style=for-the-badge&logo=github&logoColor=171615" alt="Contribute"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-555555?style=for-the-badge&logo=github&logoColor=white" alt="Security policy"></a>
@@ -33,7 +33,7 @@ The idea is simple: make meeting someone feel a little more personal.
 The product is being built around one simple journey:
 
 <p align="center">
-  <img src="https://img.shields.io/badge/01-Discover-fff0ed?style=for-the-badge&labelColor=ff6666" alt="01 Discover">
+  <img src="https://img.shields.io/badge/01-Discover-fff0ed?style=for-the-badge&labelColor=e7655b" alt="01 Discover">
   <img src="https://img.shields.io/badge/02-Like-fce4e1?style=for-the-badge&labelColor=e85d68" alt="02 Like">
   <img src="https://img.shields.io/badge/03-Match-f8d9dc?style=for-the-badge&labelColor=c94c62" alt="03 Match">
   <img src="https://img.shields.io/badge/04-Chat-f4c9c5?style=for-the-badge&labelColor=171615" alt="04 Chat">

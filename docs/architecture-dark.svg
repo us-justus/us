@@ -2,7 +2,7 @@
 <title id="title">us system architecture — dark</title><desc id="desc">Student browser connects to the Next.js application deployed on Cloudflare Workers through OpenNext. The application connects to Supabase for PostgreSQL, authentication and storage.</desc>
 <defs><marker id="arr" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M2 2L10 6L2 10" fill="none" stroke="#f4e9df" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect x="8" y="8" width="1104" height="504" rx="28" fill="#171615" stroke="#393330" stroke-width="2"/>
-<circle cx="145" cy="85" r="80" fill="#ff6666" opacity=".09"/><circle cx="970" cy="430" r="95" fill="#8b80d8" opacity=".10"/>
+<circle cx="145" cy="85" r="80" fill="#e7655b" opacity=".09"/><circle cx="970" cy="430" r="95" fill="#8b80d8" opacity=".10"/>
 <g font-family="Arial, sans-serif">
 <text x="52" y="55" fill="#ff9a91" font-size="13" font-weight="bold" letter-spacing="3">US / UNDER THE HOOD</text><text x="52" y="88" fill="#fff8f1" font-size="23" font-weight="bold">A look at how the pieces connect</text><text x="1065" y="58" fill="#a89b93" font-size="12" text-anchor="end">SYSTEM ARCHITECTURE</text>
 <g stroke-linecap="round" stroke-linejoin="round">

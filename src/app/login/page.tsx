@@ -152,6 +152,7 @@ function LoginFlow() {
         // the session stays (appeals need auth) and the dedicated screen
         // explains why + links the appeal flow. Never a generic error here.
         if (j?.suspended === true) {
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- intentional full reload to rehydrate browser client from fresh session cookies
           window.location.assign("/suspended");
           return;
         }
