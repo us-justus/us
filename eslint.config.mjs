@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated Wrangler types (pnpm cf-typegen); generator-emitted
+    // eslint-disable directives warn as unused — never lint.
+    "cloudflare-env.d.ts",
     // Generated Cloudflare/OpenNext deployment output (never lint).
     ".open-next/**",
     ".wrangler/**",
