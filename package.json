@@ -26,11 +26,11 @@
     "release:rollback": "pnpm exec wrangler versions list && printf '\\nManual rollback ONLY - this script changes nothing.\\n1. Pick the last known-good version ID above.\\n2. Run: pnpm exec wrangler rollback <version-id> -m \"<reason>\"\\n3. Re-run: pnpm release:smoke\\nNote: rollback restores code, not secret values (see spec.md 12.1).\\n'"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "1.20.20",
+    "@opennextjs/cloudflare": "1.21.1",
     "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
-    "motion": "^15.0.2",
-    "next": "16.5.1",
+    "@supabase/supabase-js": "^2.120.1",
+    "motion": "^15.0.3",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "^0.187.0"
@@ -42,10 +42,10 @@
     "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
     "eslint": "^9",
-    "eslint-config-next": "16.5.1",
-    "supabase": "^3.6.0",
+    "eslint-config-next": "16.5.3",
+    "supabase": "^3.7.0",
     "tailwindcss": "^4",
     "typescript": "^6",
-    "wrangler": "4.173.1"
+    "wrangler": "4.175.0"
   }
 }
